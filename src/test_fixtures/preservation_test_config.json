@@ -1,0 +1,29 @@
+{
+  "numeric_tolerance": 1e-6,
+  "seeds": {
+    "belief": 271828,
+    "generator": 314159,
+    "properties": [7, 19, 43, 101],
+    "hypothesis": 20250311
+  },
+  "core_methods": ["M0", "M1", "M2", "M3", "MT"],
+  "forbidden_synthetic_dependencies": [
+    "torch", "classifier", "practice", "real_eval"
+  ],
+  "supported_synthetic_modules": [
+    "evidence", "belief", "changepoint", "stopping", "policies",
+    "tree_belief", "metrics", "protocol", "experiments"
+  ],
+  "deferred_scope": {
+    "label": "future pilot",
+    "supported": false,
+    "modules": ["classifier", "practice", "real_eval"]
+  },
+  "educational_concepts": [
+    "probability", "filter", "stopping", "changepoint",
+    "hierarchy", "metrics", "experiments"
+  ],
+  "pedagogical_markers": [
+    "from the ground up", "Theory", "Python techniques used"
+  ]
+}
