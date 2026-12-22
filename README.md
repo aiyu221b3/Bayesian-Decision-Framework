@@ -230,7 +230,7 @@ Across all 14 real videos, baseline policies stop between frames `0` and `4.6`, 
 Across all four ablation settings, `55.6%–70.0%` of extra BOCPD emissions after the first decision were false positives. Because WLASL clips are isolated single-sign recordings with one constant label, classifier jitter triggers noise-driven false alarms rather than genuine transitions.
 
 **4. Why `MT` committed at frame 0 (and why the synthetic benchmark is immune).**
-In the baseline real pilot (`K = 5`), `MT` had a mean stop frame of `0.0`: under a uniform 5-class prior ($0.20$ per class), the 3-leaf coarse parent node `{0,1,4}` starts at frame 0 with aggregate mass $3 \times 0.20 = 0.60 \ge \tau$ ($\tau = 0.50$) and specificity $(5 - 3)/(5 - 1) = 0.50 \ge \text{min\_sp}$ (`0.25`), satisfying both stopping criteria at initialization.
+In the baseline real pilot (`K = 5`), `MT` had a mean stop frame of `0.0`: under a uniform 5-class prior ($0.20$ per class), the 3-leaf coarse parent node `{0,1,4}` starts at frame 0 with aggregate mass $3 \times 0.20 = 0.60 \ge \tau$ ($\tau = 0.50$) and specificity $`(5 - 3)/(5 - 1) = 0.50 \ge \text{min\_sp}`$ (`0.25`), satisfying both stopping criteria at initialization.
 
 > [!NOTE]
 > **Why this does NOT affect the synthetic headline benchmark ($K = 10$ proof):**
