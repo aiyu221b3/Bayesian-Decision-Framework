@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = ROOT / ".kiro" / "specs" / "sequential-bayes-remediation"
-CONFIG = json.loads((SPEC / "preservation_test_config.json").read_text(encoding="utf-8"))
+FIXTURES = ROOT / "src" / "test_fixtures"
+CONFIG = json.loads((FIXTURES / "preservation_test_config.json").read_text(encoding="utf-8"))
 
 NUMERIC_TOLERANCE = float(CONFIG["numeric_tolerance"])
 BELIEF_SEED = int(CONFIG["seeds"]["belief"])

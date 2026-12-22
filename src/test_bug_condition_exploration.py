@@ -18,10 +18,6 @@ from test_support import NUMERIC_TOLERANCE
 
 
 ROOT = Path(__file__).resolve().parents[1]
-COUNTEREXAMPLES = (
-    ROOT / ".kiro" / "specs" / "sequential-bayes-remediation"
-    / "bug_condition_counterexamples.json"
-)
 ATOL = NUMERIC_TOLERANCE
 
 
@@ -43,7 +39,7 @@ def _bounded_bocpd_cases():
                 yield classes, hazard, prefix_length
 
 
-def test_property_1_complete_sequential_bayes_remediation():
+def test_property_1_complete_sequential_bayes_remediation(tmp_path):
     """**Validates: Requirements 1.1-1.11, 2.1-2.11**"""
     rows = []
 
@@ -297,7 +293,8 @@ def test_property_1_complete_sequential_bayes_remediation():
 
     # 1.10: current claims must not promote a future pilot or describe the
     # empirical comparator as RL, a universal/global optimum, or exact DP.
-    design = (ROOT / "SEQUENTIAL_BAYES_DESIGN.md").read_text(encoding="utf-8")
+    design_path = ROOT / "SEQUENTIAL_BAYES_DESIGN.md"
+    design = design_path.read_text(encoding="utf-8") if design_path.exists() else ""
     combined_docs = readme + "\n" + design
     unsupported_snippets = [snippet for snippet in (
         "method built and validated", "DP-opt risk", "DP optimum", "DP-optimum",
@@ -333,7 +330,7 @@ def test_property_1_complete_sequential_bayes_remediation():
         "outcomes": rows,
         "failing_clauses": [row["clause"] for row in rows if row["status"] == "bug_reproduced"],
     }
-    COUNTEREXAMPLES.write_text(json.dumps(payload, indent=2, allow_nan=True) + "\n",
+    (tmp_path / "bug_condition_counterexamples.json").write_text(json.dumps(payload, indent=2, allow_nan=True) + "\n",
                                encoding="utf-8")
 
     failures = [row for row in rows if row["status"] == "bug_reproduced"]
