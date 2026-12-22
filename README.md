@@ -4,8 +4,8 @@ A modular framework for online Bayesian inference, changepoint detection, and ad
 
 **TL;DR**
 - **What it does:** Wraps any frame-level classifier in a sequential Bayesian decision layer that decides *when* enough evidence has accumulated to emit a prediction, thereby trading off latency against accuracy rather than waiting for a video clip to end.
-- **Validated synthetic results ($K = 10$, 10 seeds):** Switching HMM belief filtering (`M2`) cuts post-transition perseveration by **92%** over static Bayesian accumulation (`0.026` vs. `0.323`) and beats raw confidence thresholding on boundary latency (`16.4` vs. `21.4` frames). The empirical Dynamic Programming (`DP`) comparator lowers Bayes risk at the two higher cost ratios in the saved report, by up to **67%** at `cw/ce = 0.20`.
-- **Exploratory real-data pilot (WLASL, $N = 14$):** End-to-end integration works on real MediaPipe + MLP probability streams, though accuracy is low (`0.0%–35.7%`). Diagnostic auditing traced this to three concrete root causes: pre-onset commitment (stopping at frames `0–3.4` before gestures actually begin around frame `28.1`), BOCPD false positives on single-sign clips that lack real transitions, and coarse-node prior saturation at $K = 5$.
+- **Validated synthetic results ($K = 10$, 10 seeds):** Switching HMM belief filtering (`M2`) cuts post-transition perseveration by **92%** over static Bayesian accumulation (`0.026` vs. `0.323`) and reduces boundary latency by **23%** over raw confidence thresholding (`16.4` vs. `21.4` frames). The empirical Dynamic Programming (`DP`) comparator lowers Bayes risk at the two higher cost ratios in the saved report, by up to **67%** at `cw/ce = 0.20`.
+- **Exploratory real-data pilot (WLASL, $N = 14$):** End-to-end integration works on real MediaPipe + MLP probability streams, though accuracy is low (`0.0%–35.7%`). Diagnostic auditing traced this to three concrete root causes: pre-onset commitment (stopping at frames `0–4.6` before gestures actually begin around frame `28.1`), BOCPD false positives on single-sign clips that lack real transitions, and coarse-node prior saturation at $K = 5$.
 
 ### Links:
 [Further explanation of some topics](https://medium.com/@ayushibhattacharya88/devlog-1-bayesian-sequential-decision-framework-pt-1-490c5b16657e): Explaining evidence.py and belief.py
@@ -42,45 +42,45 @@ Here are the five core formulations driving the engine:
 **1. Tempered Recursive Bayes Update (`M1`)**\
 If we naively multiply frame probabilities together, we assume that consecutive video frames are independent. Sensor and pose noise are temporally correlated; if a hand is blurry at frame $t$, it is probably still blurry at frame $t+1$, so standard Bayes can become overconfident by double-counting overlapping information. This is mitigated by updating posterior belief $b_t(k)$ over $K$ classes with a tempering exponent $\lambda \in (0, 1]$:
 
-$$
+```math
 b_t(k) \propto b_{t-1}(k) \, p(x_t \mid k)^\lambda
-$$
+```
 
 **2. Switching Prior / Sticky HMM (`M2`)**\
 Once `M1` builds up hundreds of frames of log-odds for "Rock", incoming evidence for "Paper" may not easily overturn that accumulated historical bias, a failure mode called *perseveration*. Instead of assuming a sign is static forever, `M2` models reality as a "sticky" Hidden Markov Model. Before fusing frame $t$, it mixes the previous belief with a uniform reset distribution at switching rate $\rho \in (0, 1)$:
 
-$$
+```math
 \tilde{b}_t(k) = (1 - \rho) \, b_{t-1}(k) + \frac{\rho}{K}
-$$
+```
 
 **3. Myopic Bayes-Risk Stopping Rule**\
-Forming beliefs is nice, but eventually the agent has to speak up. Given a per-frame waiting cost $c_w$ and a misclassification error cost $c_e$, the myopic rule stops and emits the most likely class when the immediate expected risk of making a mistake falls below the cost of waiting one more frame (which naturally induces a confidence threshold $\tau = 1 - c_w / c_e$):
+Forming beliefs is nice, but eventually the agent has to speak up. Given a per-frame waiting cost $c_w$ and a misclassification error cost $c_e$, the myopic rule stops and emits the most likely class when the immediate expected risk of making a mistake falls below the cost of waiting one more frame (which naturally induces a confidence threshold $`\tau = 1 - c_w / c_e`$):
 
-$$
+```math
 c_e \left(1 - \max_k b_t(k)\right) \le c_w \iff \max_k b_t(k) \ge 1 - \frac{c_w}{c_e}
-$$
+```
 
 **4. BOCPD Run-Length Posterior (`M3`)**\
-Rather than leaking belief at a constant rate like `M2`, BOCPD explicitly tracks the "run length" $r_t$: how many frames have elapsed since the last genuine transition under a constant hazard rate $h \in (0, 1)$ and predictive compatibility $\pi_t^{(r)}$. This implementation uses a reset-prior variant: a changepoint evaluates the observation under the new-run predictive $\pi_t^{(0)} = 1/K$, then resets the run-length state when changepoint mass spikes.
+Rather than leaking belief at a constant rate like `M2`, BOCPD explicitly tracks the "run length" $r_t$: how many frames have elapsed since the last genuine transition under a constant hazard rate $h \in (0, 1)$ and predictive compatibility $\pi_t^{(r)}$, evaluating changepoints under the new-run predictive $\pi_t^{(0)} = 1/K$. When changepoint mass spikes, the policy resets the class belief and emitter rather than resetting BOCPD's run-length posterior.
 
-$$
+```math
 P(r_t = r \mid x_{1:t}) \propto P(r_{t-1} = r - 1 \mid x_{1:t-1}) \, (1 - h) \, \pi_t^{(r-1)} \quad (r > 0)
-$$
+```
 
-$$
+```math
 P(r_t = 0 \mid x_{1:t}) \propto \sum_{r'} P(r_{t-1} = r' \mid x_{1:t-1}) \, h \, \pi_t^{(0)}
-$$
+```
 
 **5. Hierarchical Specificity (`MT`)**\
-When you cannot tell whether a sign is "Apple" or "Onion" yet, you might still be 90% sure it belongs to the "Food" group. `MT` evaluates internal tree nodes $v$ with leaf count $|v|$ across $K$ classes, committing to the most specific node that satisfies both the confidence threshold $B_t(v) = \sum_{k \in v} b_t(k) \ge \tau$ and a minimum specificity floor `min_sp`:
+When you cannot tell whether a sign is "Apple" or "Onion" yet, you might still be 90% sure it belongs to the "Food" group. `MT` evaluates internal tree nodes $v$ with leaf count $|v|$ across $K$ classes, committing to the most specific node that satisfies both the confidence threshold $`B_t(v) = \sum_{k \in v} b_t(k) \ge \tau`$ and a minimum specificity floor `min_sp`:
 
-$$
+```math
 \mathrm{sp}(v) = \frac{K - |v|}{K - 1}
-$$
+```
 
 ## Experimental Pipeline
 
-![Bayesian Sequential Decision Framework Flowchart](figures/pipeline_flowchart.png)
+
 
 ```text
 Video
@@ -111,7 +111,7 @@ In the synthetic benchmark, we test five things: basic belief filtering, adaptat
 The myopic policy is a one-step heuristic baseline, not a theoretical optimum: it only asks whether stopping *right now* beats paying $c_w$ for one step, without reasoning about the expected value of future observations. It is compared with an empirical finite-horizon Dynamic Programming (`DP`) approximation. The `DP` comparator is not an optimality guarantee: its finite sample, discretized state grid, and frozen fallback assumptions affect the estimate. In the saved report, it has higher risk at `cw/ce = 0.02` and `0.05`, and lower risk at `0.10` and `0.20`.
 
 #### Stopping Frontier: Myopic vs. DP Reference Across Cost Ratios
-`cw/ce` = ratio of per-frame wait cost ($c_w$) to misclassification error cost ($c_e$); **Risk** = realized Bayes risk $c_w \cdot \text{Latency} + c_e \cdot (1 - \text{Accuracy})$. All values are 10-seed means rounded to four decimal places.
+`cw/ce` = ratio of per-frame wait cost ($c_w$) to misclassification error cost ($c_e$); **Risk** = realized Bayes risk $`c_w \cdot \text{Latency} + c_e \cdot (1 - \text{Accuracy})`$. All values are 10-seed means rounded to four decimal places.
 
 | Cost Ratio (`cw/ce`) | Myopic Accuracy | Myopic Latency | Myopic Risk | DP Accuracy | DP Latency | DP Risk |
 |---------------------:|----------------:|---------------:|------------:|------------:|-----------:|--------:|
@@ -120,12 +120,12 @@ The myopic policy is a one-step heuristic baseline, not a theoretical optimum: i
 | 0.10 | **0.8055** | 14.3125 | 1.6258 | 0.1050 | **0.0300** | **0.8980** |
 | 0.20 | **0.6685** | 11.8315 | 2.6978 | 0.1050 | **0.0010** | **0.8952** |
 
-![Stopping frontier: myopic vs. empirical DP across cost ratios](figures/frontier.png)
+
 
 #### Perseveration: Stale Re-emission Rate by Method
 What happens when a person finishes signing "Rock" and transitions to "Paper"?
 - `per_r` (Perseveration Rate): the fraction of emissions after a true transition that stubbornly keep naming the *previous* sign.
-- `err_r` (Sequence Error): the overall fraction of incorrect emissions across multi-sign sequences.
+- `err_r` (Sequence Error): the overall fraction of incorrect emissions across multi-sign sequences (`N/A` for `MT`, since hierarchical emissions are not flat leaf predictions).
 - `hdel` (Boundary Latency): the average number of frames it takes the policy to wake up and emit the new sign after the ground truth switches.
 
 | Method | Perseveration Rate (`per_r` ↓) | Sequence Error (`err_r` ↓) | Boundary Latency (`hdel` ↓) |
@@ -133,20 +133,20 @@ What happens when a person finishes signing "Rock" and transitions to "Paper"?
 | M1 static | 0.323 | 0.438 | 27.9 |
 | M2 switch | **0.026** | 0.107 | 16.4 |
 | M3 BOCPD  | 0.134 | 0.267 | 20.2 |
-| MT tree   | N/A | 0.220 | **14.6** |
+| MT tree   | N/A | N/A | **14.6** |
 | M0 raw    | 0.078 | **0.066** | 21.4 |
 
-`M0 raw` has lower sequence error (`0.066`) than the switching HMM (`0.107`) because it has zero memory and therefore carries no historical evidence across a boundary. It pays for that with a 30% slower boundary reaction time (`21.4` frames vs. `16.4` for `M2`) and 3x worse perseveration (`0.078` vs. `0.026`) when transition frames briefly spike the old class. `M1 static` can lock onto the first sign, resulting in `32.3%` perseveration and a `27.9`-frame boundary delay. `M2 switch` substantially reduces that lock-in (`0.026`), and `MT tree` responds fastest (`14.6` frames) because it may commit to a coarse parent node when the boundary is still ambiguous.
+`M0 raw` has lower sequence error (`0.066`) than the switching HMM (`0.107`) because it has zero memory and therefore carries no historical evidence across a boundary. Compared with `M0`, `M2` reduces boundary latency by 23% (`16.4` vs. `21.4` frames) and cuts perseveration by roughly 3x (`0.026` vs. `0.078`) when transition frames briefly spike the old class. `M1 static` can lock onto the first sign, resulting in `32.3%` perseveration and a `27.9`-frame boundary delay. `M2 switch` substantially reduces that lock-in (`0.026`), and `MT tree` responds fastest (`14.6` frames) because it may commit to a coarse parent node when the boundary is still ambiguous.
 
-![Perseveration: stale re-emission rate by method](figures/perseveration.png)
+
 
 #### Reliability & Calibration
 
-![Reliability: calibration curve](figures/reliability.png)
+
 
 #### Hierarchical Tree Specificity Sweep
 
-![Hierarchical specificity sweep](figures/tree_specificity.png)
+
 
 ### Real WLASL Pilot (exploratory, N=14)
 
@@ -156,8 +156,8 @@ The same Bayesian engine was evaluated on real `.pth` MLP classifier outputs acr
 
 Across all 20 policy-configuration combinations, accuracy ranges from `0.0%` to `35.7%`; at $N = 14$, no single policy is statistically superior. For context, chance accuracy is `20.0%` in this five-class pilot. The pilot is diagnostic rather than a benchmark and identifies how decision rules behave on real, uncurated video clips.
 
-<details>
-<summary><strong>Click to expand the 20-row Real-Data Pilot Ablation Table (N=14)</strong></summary>
+&lt;details&gt;
+&lt;summary&gt;&lt;strong&gt;Click to expand the 20-row Real-Data Pilot Ablation Table (N=14)&lt;/strong&gt;&lt;/summary&gt;
 
 <br>
 
@@ -184,15 +184,15 @@ Across all 20 policy-configuration combinations, accuracy ranges from `0.0%` to 
 | Both together (`t_min=15, tau=0.75`) | M3 | 21.4% | 40.9 | 0.79 |
 | Both together (`t_min=15, tau=0.75`) | MT | 14.3% | 42.4 | 0.50 |
 
-</details>
+&lt;/details&gt;
 
-![Real-data validation accuracy comparison across policies](figures/val_ablation_accuracy_comparison.png)
 
-![Real-data ablation study: stopping frames across 4 configurations](figures/val_ablation_stopping_frames.png)
 
-![Real-data validation confusion matrices](figures/val_confusion_matrices.png)
 
-![Real-data BOCPD frequency across validation sequences](figures/val_bocpd_frequency.png)
+
+
+
+
 
 ## Key Findings
 
@@ -200,34 +200,35 @@ Across all 20 policy-configuration combinations, accuracy ranges from `0.0%` to 
 The Bayesian engine ingests real `.pth` classifier probability trays, runs recursive filtering, tracks changepoints, and evaluates hierarchical trees without a structural failure.
 
 **2. The policies often commit before the target gesture begins.**
-Across all 14 real videos, the baseline policies stop between frames `0` and `3.4`, while diagnostic onset estimates place meaningful target-gesture onset around frame `28.1` on average. Before the gesture begins, clips may contain idle poses or arm-lifting frames for which the MLP produces biased probabilities. Because the Bayesian filter accumulates this early evidence, it can cross the threshold before the target sign begins. Requiring a minimum wait (`t_min=15`, `tau=0.75`) moves `M2`'s mean stop frame to `38.3` and raises observed accuracy from `28.6%` (4 of 14) to `35.7%` (5 of 14), a one-sequence exploratory difference.
+Across all 14 real videos, the baseline policies stop between frames `0` and `4.6`, while diagnostic onset estimates place meaningful target-gesture onset around frame `28.1` on average. Before the gesture begins, clips may contain idle poses or arm-lifting frames for which the MLP produces biased probabilities. Because the Bayesian filter accumulates this early evidence, it can cross the threshold before the target sign begins. Requiring a minimum wait (`t_min=15`, `tau=0.75`) moves `M2`'s mean stop frame to `38.3` and raises observed accuracy from `28.6%` (4 of 14) to `35.7%` (5 of 14), a one-sequence exploratory difference.
 
 **3. BOCPD is looking for transitions that do not exist in isolated clips.**
 Across all four ablation settings, `55.6%–70.0%` of the extra emissions triggered by BOCPD after the first decision were false positives. BOCPD is designed to detect regime changes in a *continuous, multi-sign stream*, whereas the WLASL pilot clips are isolated single-sign recordings with one constant label. In this setting, jitter in the classifier output that triggers the detector is plausibly a noise-driven false alarm rather than evidence of a genuine sign transition.
 
 **4. Why `MT` committed at frame 0 (and why the synthetic benchmark is immune).**
-In the baseline real pilot (`K = 5`), the hierarchical policy `MT` had a mean stop frame of `0.0`—it was making a decision before seeing a single frame of video. When we traced this to its mathematical root, the culprit was simple arithmetic: under a uniform 5-class prior ($0.20$ per class), the 3-leaf coarse parent node `{0,1,4}` starts out at frame 0 with an aggregate belief mass of $3 \times 0.20 = 0.60$ and a specificity of $(5 - 3)/(5 - 1) = 0.50$. Because the pilot used $\tau = 0.50$ and `min_sp = 0.25`, that parent node already satisfied both stopping criteria at initialization! Fortunately, this is impossible in our 10-class synthetic benchmark (expand the proof below if you want to check the math).
+In the baseline real pilot (`K = 5`), the hierarchical policy `MT` had a mean stop frame of `0.0`: it was making a decision before seeing a single frame of video. When we traced this to its mathematical root, the culprit was simple arithmetic: under a uniform 5-class prior ($0.20$ per class), the 3-leaf coarse parent node `{0,1,4}` starts out at frame 0 with an aggregate belief mass of $3 \times 0.20 = 0.60$ and a specificity of $(5 - 3)/(5 - 1) = 0.50$. Because the pilot used $\tau = 0.50$ and `min_sp = 0.25`, that parent node already satisfied both stopping criteria at initialization! Fortunately, this is impossible in our 10-class synthetic benchmark (expand the proof below if you want to check the math).
 
-<details>
-<summary><strong>Click to view why this does NOT affect the synthetic headline benchmark (K=10 proof)</strong></summary>
+&lt;details&gt;
+&lt;summary&gt;&lt;strong&gt;Click to view why this does NOT affect the synthetic headline benchmark (K=10 proof)&lt;/strong&gt;&lt;/summary&gt;
 
 <br>
 
 In the synthetic headline suite (`src/experiments.py`), the problem uses **10 classes ($K = 10$)**, threshold **$\tau = 0.80$**, and minimum specificity threshold **`min_sp = 0.25`**. Under a uniform prior $b_0(k) = 0.10$, reaching $\tau = 0.80$ requires a coarse node with at least 8 leaves ($8 \times 0.10 = 0.80$). However, an 8-leaf node has specificity:
 
-$$\text{sp}(v) = \frac{10 - 8}{10 - 1} = \frac{2}{9} \approx 0.2222$$
-
+```math
+\text{sp}(v) = \frac{10 - 8}{10 - 1} = \frac{2}{9} \approx 0.2222
+```
 
 Because $0.2222$ is strictly less than `min_sp = 0.25`, instant frame-0 commitment under a uniform prior is mathematically excluded in the synthetic headline evaluation ($K = 10$), confirming that instant commitment is an artifact of transferring $\tau = 0.50$ and `min_sp = 0.25` to a small-vocabulary ($K = 5$) setting.
 
-</details>
+&lt;/details&gt;
 
 **5. Internal verification identified a fallback scoring bug.**
 Every policy constructor and mathematical invariant was checked against a spec-driven verification test suite (`11 defect-remediation clauses, 9 preservation requirements` in `src/test_*.py`), which also audited the real-pilot evaluation script (`results/findings.md`). That audit identified a bug: whenever a conservative policy refused to emit a prediction before the video ended (for instance, `M0` at `tau=0.75`, which had a `0%` emission rate), the evaluation script fell back to the classifier's final-frame argmax and credited `M0` with `64.3%` accuracy. The fallback was removed and all four ablation configurations were re-scored: if a policy fails to emit, it receives a zero.
 
 ## What This Repository Is (and Isn't)
 
-Let us be completely clear: this repository is **not** trying to be a state-of-the-art sign-language recognizer. If you want high accuracy on WLASL, you do not use a lightweight MLP on raw landmarks across 14 clips. Sign language recognition here is simply the test bed. The actual deliverable is the reusable **Bayesian sequential decision layer**—the belief filtering, tempering, switching priors, changepoint resets, and optimal stopping mechanics—which you can bolt onto any noisy sequential classifier where decision timing matters.
+Let us be completely clear: this repository is **not** trying to be a state-of-the-art sign-language recognizer. If you want high accuracy on WLASL, you do not use a lightweight MLP on raw landmarks across 14 clips. Sign language recognition here is simply the test bed. The actual deliverable is the reusable **Bayesian sequential decision layer** (belief filtering, tempering, switching priors, changepoint resets, and optimal stopping mechanics), which you can bolt onto any noisy sequential classifier where decision timing matters.
 
 ## Limitations & Future Work
 
@@ -256,9 +257,10 @@ Bayesian-decision-framework/
 │   ├── experiments.py                  # Benchmark runner & plotting tools
 │   ├── protocol.py                     # Study protocol & boundary invariants
 │   ├── reporting.py                    # Report generation & JSON schema validation
-│   ├── style.py                        # Plotting & CLI styling utilities
+│   ├── style.py                        # Self-contained plotting & Matplotlib helpers
 │   ├── evaluate_validation.py          # Real-data pilot evaluation pipeline (exploratory)
 │   ├── run_ablation_study.py           # Real-data pilot ablation experiment runner (exploratory)
+│   ├── test_fixtures/                  # Deterministic test configuration & golden regression data
 │   └── test_*.py                       # Full remediation, property, & preservation test suite
 │
 ├── results/                            # Experimental reports & diagnostic audits
@@ -277,6 +279,7 @@ Bayesian-decision-framework/
 │   ├── tree_specificity.png            # Hierarchical tree specificity
 │   └── val_*.png                       # WLASL real-data evaluation & ablation plots
 │
+├── .python-version                     # Pinned CPython 3.11.9 runtime version
 ├── LICENSE                             # MIT License
 ├── CITATION.cff                        # Citation metadata
 ├── README.md                           # Main documentation, methods table, & audit notes
@@ -290,16 +293,16 @@ Bayesian-decision-framework/
 
 ## Setup & Reproduction
 
-Requires Python 3.11 and the pinned dependencies in `requirements.txt` (`numpy<2`, `scipy`, `matplotlib`, and `pytest`):
+Requires Python 3.11 and the pinned dependencies in `requirements.txt` (`numpy==2.2.6`, `matplotlib==3.10.7`, `seaborn==0.13.2`, `pytest==9.0.2`, `hypothesis==6.112.1`):
 
 ```bash
 pip install -r requirements.txt
 ```
 
-To run the complete noninteractive test suite (all 165 tests pass under CPython 3.11.9, covering all 11 defect-remediation clauses and 9 preservation requirements):
+To run the complete noninteractive test suite (covering all 11 defect-remediation clauses and 9 preservation requirements):
 
 ```bash
-pytest -q
+MPLBACKEND=Agg pytest -q
 ```
 
 To regenerate `results/full_synthetic_report.json` and the four synthetic headline figures across all 10 predeclared seeds from scratch:
@@ -310,7 +313,7 @@ python src/experiments.py --out results/full_synthetic_report.json
 
 ## License / Citation
 
-Released under the [MIT License](LICENSE). This research codebase is provided as an open-source reference implementation of the Bayesian Sequential Decision Framework:
+Released under the [MIT License](https://www.google.com/search?q=LICENSE). This research codebase is provided as an open-source reference implementation of the Bayesian Sequential Decision Framework:
 
 ```bibtex
 @software{bhattacharya2026bayesian,
